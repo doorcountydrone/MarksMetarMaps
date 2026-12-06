@@ -91,7 +91,7 @@ CYCLE_DELAY = 10  # Seconds between full airport list cycles; loaded from config
 # ===== FIRMWARE VERSION (for OTA update check) =====
 # Device reports this string; GitHub Pages version.json "version" must be higher to offer OTA.
 # After you flash new code, this should match what you published (or stay lower until user updates).
-FIRMWARE_VERSION = "1.1.67"
+FIRMWARE_VERSION = "1.1.68"
 # Reported in /status and HTML/app so Pico vs ESP32-S3 is clear.
 BOARD_ID = "pico"
 
@@ -3217,14 +3217,23 @@ try:
             print("History trigger GPIO init failed:", _ht_e)
             history_trigger = None
 
-    # Lazy HTML — keep the big page string out of the heap until a browser asks.
-    _update_page_html_cache = None
-
     def _get_update_page_html():
-        global _update_page_html_cache
-        if _update_page_html_cache is not None:
-            return _update_page_html_cache
-        _update_page_html_cache = (
+        # Embed version in HTML (no fetch('/status')) — second request often fails on
+        # the single-connection :8080 listener while the page is still open.
+        _latest = ""
+        if update_available and isinstance(update_info, dict):
+            _latest = str(update_info.get("version") or "")
+        if update_available and _latest:
+            _ver_line = (
+                "Controller firmware: %s (%s) — New version available: %s"
+                % (FIRMWARE_VERSION, BOARD_ID, _latest)
+            )
+        else:
+            _ver_line = "Controller firmware: %s (%s) — Up to date" % (
+                FIRMWARE_VERSION,
+                BOARD_ID,
+            )
+        return (
             "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
             "<title>MetarMap Update</title>"
@@ -3240,15 +3249,7 @@ try:
             "<a href=\"/page/update\">Update</a></div>"
             "<script>try{fetch('/config-pause',{method:'POST',headers:{'Content-Type':'application/json'},"
             "body:'{}'});}catch(e){}</script>"
-            "<p id=\"fwver\">Firmware: …</p>"
-            "<script>(function(){fetch('/status').then(function(r){return r.json()}).then(function(s){"
-            "var b=s.board||'';var v=s.version||s.firmware_version||'';"
-            "var t='Controller firmware: '+(v||'(unknown)');"
-            "if(b)t+=' ('+b+')';"
-            "if(s.update_available)t+=' — New version available: '+(s.latest_version||'');"
-            "else if(v)t+=' — Up to date';"
-            "var el=document.getElementById('fwver');if(el)el.textContent=t;"
-            "}).catch(function(){});})();</script>"
+            "<p id=\"fwver\">" + _ver_line + "</p>"
             "<p>Firmware is not installed automatically. Use Install when you want an update.</p>"
             "<form method=\"post\" action=\"/start-update\"><button class=\"btn-update\" type=\"submit\">"
             "Install update</button></form>"
@@ -3261,7 +3262,6 @@ try:
             "<form method=\"post\" action=\"/forecast-refresh\"><button class=\"btn-refresh\" type=\"submit\">"
             "Refresh forecast</button></form></body></html>"
         )
-        return _update_page_html_cache
 
     def _http_send_html(conn, html_str):
         b = html_str.encode("utf-8") if isinstance(html_str, str) else html_str

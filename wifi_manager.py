@@ -1291,7 +1291,23 @@ def get_html_airports_page():
 
 # Weather page: toggles per code (same as app Weather tab)
 def get_html_weather_page():
+    # Embed toggles in the HTML — a follow-up fetch('/config') often fails on the
+    # single-connection :8080 server while the browser still holds the page socket.
     codes_js = json.dumps(WX_TAGS)
+    we = dict(DEFAULT_WEATHER_ENABLED)
+    try:
+        if CONFIG_FILE in os.listdir():
+            with open(CONFIG_FILE, "r") as f:
+                cfg = json.load(f)
+            raw = cfg.get("weather_enabled", {})
+            if isinstance(raw, dict):
+                we = {str(k): bool(v) for k, v in raw.items()}
+                for code in WX_TAGS:
+                    if code not in we:
+                        we[code] = True
+    except Exception:
+        pass
+    we_js = json.dumps(we)
     html = (
         '<!DOCTYPE html><html><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -1302,26 +1318,25 @@ def get_html_weather_page():
         '<button type="button" class="btn" onclick="saveWeather()">Save</button>'
         '<div id="msg"></div><script>'
         "var WX_TAGS = " + codes_js + ";"
-        "function load(){"
-        "fetch('/config').then(function(r){return r.json();}).then(function(c){"
-        "var we = c.weather_enabled || {}; var html = '';"
+        "var we = " + we_js + ";"
+        "function render(){"
+        "var html = '';"
         "WX_TAGS.forEach(function(code){"
         "var checked = we[code] !== false ? 'checked' : '';"
         "html += '<div class=\"row\"><label>'+code+'</label>"
         "<input type=\"checkbox\" id=\"w_'+code+'\" '+checked+'></div>';"
         "});"
         "document.getElementById('toggles').innerHTML = html;"
-        "}).catch(function(){ document.getElementById('toggles').innerHTML = "
-        "'<p>Load failed. Connect to MetarMap WiFi.</p>'; });}"
+        "}"
         "function saveWeather(){"
-        "var we = {}; WX_TAGS.forEach(function(c){ we[c] = document.getElementById('w_'+c).checked; });"
+        "var out = {}; WX_TAGS.forEach(function(c){ var el=document.getElementById('w_'+c); out[c] = !!(el && el.checked); });"
         "document.getElementById('msg').textContent = 'Saving...';"
         "fetch('/update-config',{method:'POST',headers:{'Content-Type':'application/json'},"
-        "body:JSON.stringify({weather_enabled:we,reboot:true})})"
+        "body:JSON.stringify({weather_enabled:out,reboot:true})})"
         ".then(function(r){return r.json();}).then(function(j){"
         "document.getElementById('msg').textContent = j.success ? 'Saved. Rebooting...' : (j.message || 'Failed');"
         "}).catch(function(){ document.getElementById('msg').textContent = 'Save failed.'; });}"
-        "load();</script></body></html>"
+        "render();</script></body></html>"
     )
     return html
 
@@ -1386,15 +1401,7 @@ def get_html_update_page():
         "<title>MetarMap Update</title><style>" + _PAGE_CSS + "</style></head><body>"
         "<h1>MetarMap firmware update</h1>" + _page_nav() +
         '<div class="card">'
-        "<p id=\"fwver\">Firmware: …</p>"
-        "<script>(function(){fetch('/status').then(function(r){return r.json()}).then(function(s){"
-        "var b=s.board||'';var v=s.version||s.firmware_version||'';"
-        "var t='Controller firmware: '+(v||'(unknown in setup AP)');"
-        "if(b)t+=' ('+b+')';"
-        "if(s.update_available)t+=' — New version available: '+(s.latest_version||'');"
-        "else if(v)t+=' — Up to date';"
-        "var el=document.getElementById('fwver');if(el)el.textContent=t;"
-        "}).catch(function(){});})();</script>"
+        "<p id=\"fwver\">Controller firmware: (see Update on home Wi‑Fi :8080) (" + BOARD_ID + ")</p>"
         "<p><b>Not automatic:</b> Updates are only detected at boot; nothing installs until you start it.</p>"
         "<p>When MetarMap is on home Wi-Fi, open <code>http://&lt;pico-ip&gt;:8080</code> or use the app. "
         "The device must have internet to download.</p>"
