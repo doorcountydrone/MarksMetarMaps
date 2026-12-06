@@ -5,6 +5,11 @@ import gc
 import urequests
 import utime as time
 
+try:
+    import netreq
+except ImportError:
+    netreq = None
+
 HOURS = 24
 BYTES_PER_AIRPORT = 6  # 24 * 2 bits / 8
 FC_TO_BITS = {"VFR": 0, "MVFR": 1, "IFR": 2, "LIFR": 3}
@@ -314,13 +319,17 @@ class FlightCategoryHistory:
             resp = None
             try:
                 print("fc_history: %s hours=%d try %d" % (label, hours, attempt + 1))
-                resp = urequests.get(url, timeout=timeout_s)
-                raw = resp.text or ""
-                try:
-                    resp.close()
-                except Exception:
-                    pass
-                resp = None
+                if netreq is not None:
+                    raw = netreq.get_text(url, timeout_s) or ""
+                    resp = None
+                else:
+                    resp = urequests.get(url, timeout=timeout_s)
+                    raw = resp.text or ""
+                    try:
+                        resp.close()
+                    except Exception:
+                        pass
+                    resp = None
                 if not _response_looks_like_metar(raw):
                     last_err = "bad body (%d bytes)" % len(raw)
                     print("fc_history: %s %s" % (label, last_err))

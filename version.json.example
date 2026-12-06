@@ -1,0 +1,37 @@
+{
+  "version": "1.1.64",
+  "files": [
+    {
+      "name": "main.py",
+      "url": "https://raw.githubusercontent.com/doorcountydrone/MarksMetarMaps/main/main_stub.py"
+    },
+    {
+      "name": "app_main.mpy",
+      "url": "https://raw.githubusercontent.com/doorcountydrone/MarksMetarMaps/main/app_main.mpy"
+    },
+    {
+      "name": "wifi_manager.mpy",
+      "url": "https://raw.githubusercontent.com/doorcountydrone/MarksMetarMaps/main/wifi_manager.mpy"
+    },
+    {
+      "name": "boot.py",
+      "url": "https://raw.githubusercontent.com/doorcountydrone/MarksMetarMaps/main/boot.py"
+    },
+    {
+      "name": "updater.py",
+      "url": "https://raw.githubusercontent.com/doorcountydrone/MarksMetarMaps/main/updater.py"
+    },
+    {
+      "name": "netreq.py",
+      "url": "https://raw.githubusercontent.com/doorcountydrone/MarksMetarMaps/main/netreq.py"
+    },
+    {
+      "name": "fc_history.py",
+      "url": "https://raw.githubusercontent.com/doorcountydrone/MarksMetarMaps/main/fc_history.py"
+    },
+    {
+      "name": "fc_forecast.py",
+      "url": "https://raw.githubusercontent.com/doorcountydrone/MarksMetarMaps/main/fc_forecast.py"
+    }
+  ]
+}

@@ -67,6 +67,7 @@ DEFAULT_SLEEP_SCHEDULE = {
     'sleep_leds': True,
     'sleep_oled': True,
     'timezone_offset_hours': 0,
+    'timezone_auto': True,
     'weekend_mode_enabled': False,
     'weekend_off_weekday': 4,
     'weekend_off_hour': 18,
@@ -100,7 +101,12 @@ def _parse_sleep_schedule_from_json(config):
         if 'sleep_oled' in config:
             out['sleep_oled'] = bool(config['sleep_oled'])
         if 'timezone_offset_hours' in config:
-            out['timezone_offset_hours'] = max(-12, min(14, int(config['timezone_offset_hours'])))
+            out['timezone_offset_hours'] = max(-12, min(14, float(config['timezone_offset_hours'])))
+        if 'timezone_auto' in config:
+            ta = config['timezone_auto']
+            out['timezone_auto'] = (
+                ta.lower() in ('true', '1', 'yes', 'on') if isinstance(ta, str) else bool(ta)
+            )
         if 'weekend_mode_enabled' in config:
             out['weekend_mode_enabled'] = bool(config['weekend_mode_enabled'])
         if 'weekend_off_weekday' in config:
@@ -144,7 +150,12 @@ def _parse_sleep_schedule_from_form(params):
         for key in ('sleep_matrix', 'sleep_leds', 'sleep_oled'):
             sv = str(params.get(key, '1') or '1').lower()
             out[key] = sv in ('1', 'on', 'true', 'yes')
-        out['timezone_offset_hours'] = _ti('timezone_offset_hours', 0, -12, 14)
+        try:
+            out['timezone_offset_hours'] = max(-12, min(14, float(params.get('timezone_offset_hours', 0) or 0)))
+        except Exception:
+            out['timezone_offset_hours'] = 0
+        tav = str(params.get('timezone_auto', '1') or '1').lower()
+        out['timezone_auto'] = tav in ('1', 'on', 'true', 'yes')
         wmv = str(params.get('weekend_mode_enabled', '') or '').lower()
         out['weekend_mode_enabled'] = wmv in ('1', 'on', 'true', 'yes')
         out['weekend_off_weekday'] = _ti('weekend_off_weekday', 4, 0, 6)
@@ -534,6 +545,35 @@ def parse_request_data(request):
         return (None, None, DEFAULT_DISPLAY_TYPE, DEFAULT_LED_MATRIX_BRIGHTNESS, DEFAULT_LED_MATRIX_PIN,
                 DEFAULT_MIN_BRIGHTNESS, DEFAULT_MAX_BRIGHTNESS, DEFAULT_BATCH_SIZE, DEFAULT_WEATHER_ENABLED, DEFAULT_MATRIX_ONLY, DEFAULT_MATRIX_SCROLL_CATEGORY, DEFAULT_SCROLL_SPEED, DEFAULT_MATRIX_WIRING, DEFAULT_SCROLL_PAUSE_BEFORE, DEFAULT_CYCLE_DELAY, DEFAULT_NUM_LEDS_STRIP, DEFAULT_LED_PIN, dict(DEFAULT_SLEEP_SCHEDULE))
 
+def parse_alt_wifi_from_request(request):
+    """Optional fallback network from JSON or form: (ssid2, password2). Empty strings if absent."""
+    try:
+        ct = _http_header_value(request, "content-type").lower()
+        if "application/json" in ct:
+            json_start = request.find("\r\n\r\n") + 4
+            config = json.loads(request[json_start:] or "{}")
+            ssid2 = (config.get("ssid2") or "").strip() if config.get("ssid2") is not None else ""
+            password2 = config.get("password2")
+            if password2 is not None and not isinstance(password2, str):
+                password2 = str(password2)
+            elif password2 is None:
+                password2 = ""
+            if "ssid2" not in config and "password2" not in config:
+                return None, None
+            return ssid2, password2
+        if "application/x-www-form-urlencoded" in ct:
+            form_data_start = request.find("\r\n\r\n") + 4
+            params = {}
+            for param in (request[form_data_start:] or "").split("&"):
+                if "=" in param:
+                    key, value = param.split("=", 1)
+                    params[key] = urldecode(value)
+            return (params.get("ssid2") or "").strip(), params.get("password2") or ""
+    except Exception as e:
+        print("parse_alt_wifi:", e)
+    return None, None
+
+
 def save_wifi_config(ssid, password, display_type=DEFAULT_DISPLAY_TYPE,
                      led_matrix_brightness=DEFAULT_LED_MATRIX_BRIGHTNESS,
                      led_matrix_pin=DEFAULT_LED_MATRIX_PIN,
@@ -550,7 +590,9 @@ def save_wifi_config(ssid, password, display_type=DEFAULT_DISPLAY_TYPE,
                      num_leds=DEFAULT_NUM_LEDS_STRIP,
                      led_pin=DEFAULT_LED_PIN,
                      physical_led_count=None,
-                     sleep_schedule=None):
+                     sleep_schedule=None,
+                     ssid2=None,
+                     password2=None):
     try:
         try:
             with open(CONFIG_FILE, 'r') as f:
@@ -587,6 +629,12 @@ def save_wifi_config(ssid, password, display_type=DEFAULT_DISPLAY_TYPE,
             'cycle_delay': cycle_delay,
             'num_leds': max(1, min(480, int(num_leds)))
         }
+        if ssid2 is not None:
+            config['ssid2'] = str(ssid2).strip()
+            config['password2'] = '' if password2 is None else str(password2)
+        else:
+            config['ssid2'] = str(prev_cfg.get('ssid2') or '')
+            config['password2'] = str(prev_cfg.get('password2') or '')
         if physical_led_count is not None:
             config['physical_led_count'] = max(1, min(480, int(physical_led_count)))
         elif 'physical_led_count' in prev_cfg:
@@ -606,6 +654,8 @@ def save_wifi_config(ssid, password, display_type=DEFAULT_DISPLAY_TYPE,
         with open(CONFIG_FILE, 'w') as f:
             json.dump(config, f)
         print("WiFi configuration saved for SSID:", ssid, "password length:", len(password) if password else 0)
+        if config.get('ssid2'):
+            print("Fallback SSID:", config.get('ssid2'), "password length:", len(config.get('password2') or ''))
         return True
     except Exception as e:
         print("Error saving WiFi config:", e)
@@ -614,7 +664,7 @@ def save_wifi_config(ssid, password, display_type=DEFAULT_DISPLAY_TYPE,
 def update_display_config_only(display_type, led_matrix_brightness, led_matrix_pin, min_brightness, max_brightness,
                                batch_size, matrix_only, matrix_scroll_category, scroll_speed, matrix_wiring, scroll_pause_before, cycle_delay,
                                num_leds=DEFAULT_NUM_LEDS_STRIP, led_pin=DEFAULT_LED_PIN, physical_led_count=None,
-                               sleep_schedule=None):
+                               sleep_schedule=None, ssid2=None, password2=None):
     """Update only display/batch settings; keep existing ssid/password. Used when browser form has no WiFi fields."""
     try:
         config = {}
@@ -645,9 +695,15 @@ def update_display_config_only(display_type, led_matrix_brightness, led_matrix_p
             for k in DEFAULT_SLEEP_SCHEDULE:
                 if k in sleep_schedule:
                     config[k] = sleep_schedule[k]
+        if ssid2 is not None:
+            _s2 = str(ssid2).strip()
+            if _s2:
+                config['ssid2'] = _s2
+                config['password2'] = '' if password2 is None else str(password2)
+                print("Fallback WiFi updated:", config['ssid2'])
         with open(CONFIG_FILE, 'w') as f:
             json.dump(config, f)
-        print("Display/config updated (no WiFi change)")
+        print("Display/config updated (no primary WiFi change)")
         return True
     except Exception as e:
         print("Error updating display config:", e)
@@ -701,6 +757,8 @@ def _normalize_config_for_json_api(config):
     else:
         plc = None
     return {
+        'ssid': str(config.get('ssid') or ''),
+        'ssid2': str(config.get('ssid2') or ''),
         'display_type': str(config.get('display_type', DEFAULT_DISPLAY_TYPE)),
         'led_matrix_brightness': _gf('led_matrix_brightness', DEFAULT_LED_MATRIX_BRIGHTNESS, 0.0, 1.0),
         'led_matrix_pin': _gi('led_matrix_pin', DEFAULT_LED_MATRIX_PIN, 0, 28),
@@ -710,6 +768,7 @@ def _normalize_config_for_json_api(config):
         'batch_size': _gi('batch_size', DEFAULT_BATCH_SIZE, 1, 20),
         'matrix_only': _gb('matrix_only', DEFAULT_MATRIX_ONLY),
         'neighbor_wx_flash': _gb('neighbor_wx_flash', True),
+        'fetch_past_future': _gb('fetch_past_future', True),
         'matrix_scroll_category': _gb('matrix_scroll_category', DEFAULT_MATRIX_SCROLL_CATEGORY),
         'scroll_speed': _gf('scroll_speed', DEFAULT_SCROLL_SPEED, 0.03, 0.2),
         'matrix_wiring': str(config.get('matrix_wiring', DEFAULT_MATRIX_WIRING)).upper() if str(config.get('matrix_wiring', DEFAULT_MATRIX_WIRING)).upper() in VALID_MATRIX_WIRING else DEFAULT_MATRIX_WIRING,
@@ -726,7 +785,8 @@ def _normalize_config_for_json_api(config):
         'sleep_matrix': _gb('sleep_matrix', True),
         'sleep_leds': _gb('sleep_leds', True),
         'sleep_oled': _gb('sleep_oled', True),
-        'timezone_offset_hours': _gi('timezone_offset_hours', 0, -12, 14),
+        'timezone_offset_hours': _gf('timezone_offset_hours', 0, -12, 14),
+        'timezone_auto': _gb('timezone_auto', True),
         'weekend_mode_enabled': _gb('weekend_mode_enabled', False),
         'weekend_off_weekday': _gi('weekend_off_weekday', 4, 0, 6),
         'weekend_off_hour': _gi('weekend_off_hour', 18, 0, 23),
@@ -872,6 +932,8 @@ def get_html_setup_page():
             }
             function applyConfig(c) {
                 if (!c) return;
+                if (c.ssid) document.getElementById('ssid').value = c.ssid;
+                if (c.ssid2) document.getElementById('ssid2').value = c.ssid2;
                 if (c.display_type) document.getElementById('display_type').value = c.display_type;
                 setInputNum('led_matrix_pin', c.led_matrix_pin, true);
                 setInputNum('led_pin', c.led_pin, true);
@@ -896,7 +958,8 @@ def get_html_setup_page():
                         updateScrollLabel();
                     }
                 }
-                setInputNum('timezone_offset_hours', c.timezone_offset_hours, true);
+                setInputNum('timezone_offset_hours', c.timezone_offset_hours, false);
+                setCheckbox('timezone_auto', c.timezone_auto !== false);
                 setCheckbox('sleep_enabled', c.sleep_enabled);
                 setInputNum('sleep_at_hour', c.sleep_at_hour, true);
                 setInputNum('sleep_at_minute', c.sleep_at_minute, true);
@@ -955,6 +1018,15 @@ def get_html_setup_page():
                     <label for="password">Router Wi-Fi password</label>
                     <input type="password" id="password" name="password" placeholder="Router password (not """ + AP_PASSWORD + """ unless that is your router password)">
                     <div class="note">Password for your router above, not the setup AP password (unless they match by coincidence).</div>
+                </div>
+                <div class="form-group">
+                    <label for="ssid2">Fallback router SSID (optional)</label>
+                    <input type="text" id="ssid2" name="ssid2" placeholder="Second network (e.g. phone hotspot / Guest)">
+                    <div class="note">If the primary network fails (~15s), MetarMap tries this one before opening setup AP. Leave blank to clear.</div>
+                </div>
+                <div class="form-group">
+                    <label for="password2">Fallback Wi-Fi password</label>
+                    <input type="password" id="password2" name="password2" placeholder="Password for fallback network">
                 </div>
             </div>
             <div class="config-section">
@@ -1033,10 +1105,15 @@ def get_html_setup_page():
             </div>
             <div class="config-section">
                 <div class="section-title">Display sleep schedule</div>
+                <input type="hidden" name="timezone_auto" value="0">
                 <div class="form-group">
-                    <label for="timezone_offset_hours">Timezone offset from UTC (hours, -12 to 14)</label>
-                    <input type="text" id="timezone_offset_hours" name="timezone_offset_hours" value="0" maxlength="4" inputmode="text" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="-6">
-                    <div class="note">Use a minus for west of UTC (e.g. -6). Text field avoids phone keypads that hide the minus key.</div>
+                    <label><input type="checkbox" id="timezone_auto" name="timezone_auto" value="1" checked> Auto timezone / DST from location</label>
+                    <div class="note">Uses internet IP location after NTP (UTC). Offset updates about every 12 hours so daylight saving is applied automatically. Uncheck to set a fixed UTC offset below.</div>
+                </div>
+                <div class="form-group">
+                    <label for="timezone_offset_hours">Manual UTC offset (hours, only if auto is off)</label>
+                    <input type="text" id="timezone_offset_hours" name="timezone_offset_hours" value="0" maxlength="6" inputmode="text" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="-6">
+                    <div class="note">e.g. -5 Eastern, -6 Central. Ignored while Auto is on (last auto value is still shown).</div>
                 </div>
                 <input type="hidden" name="sleep_enabled" value="0">
                 <div class="form-group">
@@ -1246,7 +1323,7 @@ def get_html_weather_page():
     )
     return html
 
-# Help page: same content as app Help tab
+# Help page: keep aligned with app Help tab (controllers, dual Wi-Fi, auto-fetch)
 def get_html_help_page():
     html = (
         '<!DOCTYPE html><html><head><meta charset="utf-8">'
@@ -1256,32 +1333,45 @@ def get_html_help_page():
         '<div class="card"><h3>Quick start</h3>'
         "<p>1. Join MetarMap setup Wi-Fi: SSID <strong>" + AP_SSID +
         "</strong>, password <strong>" + AP_PASSWORD + "</strong>.</p>"
-        "<p>2. Setup: enter your <em>home router</em> name and password (not the AP password), "
-        "then Save &amp; Restart.</p>"
+        "<p>2. Setup: enter primary <em>home router</em> name/password (not the AP password). "
+        "Optional fallback SSID/password for a second network. Then Save &amp; Restart.</p>"
         "<p>3. Put the phone back on home Wi-Fi and tap <strong>Find MetarMap</strong> in the Android app.</p>"
         "<p>4. Airports: add codes (e.g. KORD, LAX), Save to MetarMap. Done.</p></div>"
         '<div class="card"><h3>What is a MetarMap?</h3>'
-        "<p>MetarMap is a Raspberry Pi Pico W project that fetches aviation weather (METAR) and shows "
-        "flight categories (VFR/MVFR/IFR/LIFR) on an LED strip, with optional matrix or OLED.</p></div>"
+        "<p>MetarMap fetches aviation weather (METAR) and shows flight categories "
+        "(VFR/MVFR/IFR/LIFR) on an LED strip, with optional matrix or OLED. "
+        "Past-24h and next-24h packs can play on the strip from the app or button.</p></div>"
+        '<div class="card"><h3>This controller (Raspberry Pi Pico W)</h3>'
+        "<p>You are on the <strong>Pico W</strong> build (<code>pico</code>). "
+        "The same Android app also works with Seeed XIAO ESP32S3 (<code>pico_s3</code>).</p>"
+        "<p><b>Typical GPIO:</b> strip 0, matrix 1, OLED I2C 16/17, setup button 15, "
+        "optional PIR often 20. S3 silk differs (strip D8/GPIO&nbsp;7, button D1/GPIO&nbsp;2).</p>"
+        "<p>OTA channel: <strong>MarksMetarMaps</strong> (S3 uses MarksMetarMapsESP32S3).</p></div>"
         '<div class="card"><h3>Find MetarMap (app)</h3>'
         "<p>On MetarMap-Setup or home Wi-Fi, tap <strong>Find MetarMap</strong>. It looks for "
-        "<code>/status</code> on this Wi-Fi and fills in the address. You can still type 192.168.4.1 "
-        "(setup) or the home-network IP.</p></div>"
+        "<code>/status</code> and fills in the address. Setup AP: 192.168.4.1. "
+        "Home LAN uses port <strong>8080</strong>.</p></div>"
         '<div class="card"><h3>Setup (WiFi / display)</h3>'
-        "<p>The WiFi fields are your <em>router</em> credentials so the Pico can reach the internet, "
-        "not the password for joining <strong>" + AP_SSID + "</strong>.</p></div>"
+        "<p>Router fields are for the board to join the internet — not the password for "
+        "<strong>" + AP_SSID + "</strong>.</p>"
+        "<p><b>Fallback Wi-Fi:</b> optional second network. Boot tries primary (~15&nbsp;s), "
+        "then fallback, then setup AP.</p>"
+        "<p><b>Auto-fetch past/future:</b> Weather tab (and WiFi Config). Off skips startup/hourly "
+        "24h packs; Play/Refresh still work.</p></div>"
         '<div class="card"><h3>Firmware updates</h3>'
-        "<p>MetarMap checks online for a newer version but does <strong>not</strong> install by itself. "
-        "Use Update, <code>http://&lt;pico-ip&gt;:8080</code>, or the app install button.</p></div>"
+        "<p>Checks online at boot but does <strong>not</strong> install alone. "
+        "Use the app, <code>http://&lt;ip&gt;:8080</code>, or the physical button.</p></div>"
+        '<div class="card"><h3>Physical button (Pico GPIO 15)</h3>'
+        "<p>Boot hold ~3&nbsp;s → force setup AP. While running: tap → OTA; hold → PAST; longer hold → FUTURE.</p></div>"
         '<div class="card"><h3>Airports</h3>'
         "<p>One code per line. Order = LED order. Empty line or SKIP = blank slot.</p></div>"
         '<div class="card"><h3>Weather</h3>'
-        "<p>Each code toggles whether that condition lights the LEDs. Save reboots to apply.</p></div>"
+        "<p>Each code toggles LED effects. Save applies (with or without reboot).</p></div>"
         '<div class="card"><h3>Troubleshooting</h3>'
         "<p><b>Can't connect:</b> Join MetarMap-Setup (password " + AP_PASSWORD +
         ") and use 192.168.4.1, or Find MetarMap on home Wi-Fi.</p>"
-        "<p><b>Stuck in setup after power fail:</b> With saved home credentials and nobody on the setup "
-        "network, MetarMap reboots after about 8 minutes to rejoin the router.</p>"
+        "<p><b>Stuck in setup after power fail:</b> With saved credentials and nobody on the setup "
+        "network, MetarMap reboots after about 8 minutes to retry Wi-Fi.</p>"
         "<p><b>NO DATA AFTER 180 SEC:</b> Check WiFi and internet.</p></div>"
         "</body></html>"
     )
@@ -1498,6 +1588,24 @@ def run_server(force_ap=False):
                         pass
                     if 'display_type' in updates:
                         config['display_type'] = str(updates['display_type'])
+                    if 'ssid' in updates and updates['ssid'] is not None:
+                        _s = str(updates['ssid']).strip()
+                        if _s:
+                            config['ssid'] = _s
+                    if 'password' in updates and updates['password'] is not None:
+                        _p = str(updates['password'])
+                        if _p:
+                            config['password'] = _p
+                    if 'ssid2' in updates and updates['ssid2'] is not None:
+                        _s2 = str(updates['ssid2']).strip()
+                        if _s2:
+                            config['ssid2'] = _s2
+                            if 'password2' in updates and updates['password2'] is not None:
+                                config['password2'] = str(updates['password2'])
+                    elif 'password2' in updates and updates['password2'] is not None:
+                        _p2 = str(updates['password2'])
+                        if _p2 and str(config.get('ssid2') or '').strip():
+                            config['password2'] = _p2
                     if 'led_matrix_brightness' in updates:
                         config['led_matrix_brightness'] = float(updates['led_matrix_brightness'])
                     if 'led_matrix_pin' in updates:
@@ -1534,6 +1642,11 @@ def run_server(force_ap=False):
                         nwf = updates['neighbor_wx_flash']
                         config['neighbor_wx_flash'] = (
                             nwf.lower() in ('true', '1', 'yes', 'on') if isinstance(nwf, str) else bool(nwf)
+                        )
+                    if 'fetch_past_future' in updates:
+                        fpf = updates['fetch_past_future']
+                        config['fetch_past_future'] = (
+                            fpf.lower() in ('true', '1', 'yes', 'on') if isinstance(fpf, str) else bool(fpf)
                         )
                     if 'matrix_scroll_category' in updates:
                         msc = updates['matrix_scroll_category']
@@ -1575,9 +1688,14 @@ def run_server(force_ap=False):
                         config['sleep_oled'] = bool(updates['sleep_oled'])
                     if 'timezone_offset_hours' in updates:
                         try:
-                            config['timezone_offset_hours'] = max(-12, min(14, int(updates['timezone_offset_hours'])))
+                            config['timezone_offset_hours'] = max(-12, min(14, float(updates['timezone_offset_hours'])))
                         except (TypeError, ValueError):
                             pass
+                    if 'timezone_auto' in updates:
+                        ta = updates['timezone_auto']
+                        config['timezone_auto'] = (
+                            ta.lower() in ('true', '1', 'yes', 'on') if isinstance(ta, str) else bool(ta)
+                        )
                     if 'weekend_mode_enabled' in updates:
                         config['weekend_mode_enabled'] = bool(updates['weekend_mode_enabled'])
                     if 'weekend_off_weekday' in updates:
@@ -1647,9 +1765,10 @@ def run_server(force_ap=False):
                 do_reboot = False
                 ssid, password, display_type, led_matrix_brightness, led_matrix_pin, min_brightness, max_brightness, batch_size, weather_enabled, matrix_only, matrix_scroll_category, scroll_speed, matrix_wiring, scroll_pause_before, cycle_delay, num_leds, led_pin, sleep_schedule = parse_request_data(request)
                 _plc = optional_physical_led_count_from_request(request)
+                ssid2, password2 = parse_alt_wifi_from_request(request)
                 if ssid and password:
                     print("Received credentials - SSID:", ssid, "Display:", display_type, "Batch size:", batch_size, "Strip GPIO:", led_pin, "Strip LEDs:", num_leds, "Physical count:", _plc, "Matrix only:", matrix_only, "Scroll speed:", scroll_speed, "Matrix wiring:", matrix_wiring, "Cycle delay:", cycle_delay)
-                    save_success = save_wifi_config(ssid, password, display_type, led_matrix_brightness, led_matrix_pin, min_brightness, max_brightness, batch_size, weather_enabled, matrix_only, matrix_scroll_category, scroll_speed, matrix_wiring, scroll_pause_before, cycle_delay, num_leds=num_leds, led_pin=led_pin, physical_led_count=_plc, sleep_schedule=sleep_schedule)
+                    save_success = save_wifi_config(ssid, password, display_type, led_matrix_brightness, led_matrix_pin, min_brightness, max_brightness, batch_size, weather_enabled, matrix_only, matrix_scroll_category, scroll_speed, matrix_wiring, scroll_pause_before, cycle_delay, num_leds=num_leds, led_pin=led_pin, physical_led_count=_plc, sleep_schedule=sleep_schedule, ssid2=ssid2, password2=password2)
                     try:
                         body_start = request.find('\r\n\r\n') + 4
                         body = request[body_start:].strip() if body_start >= 4 else '{}'
@@ -1690,8 +1809,9 @@ def run_server(force_ap=False):
                 print("Handling browser request to /configure")
                 ssid, password, display_type, led_matrix_brightness, led_matrix_pin, min_brightness, max_brightness, batch_size, weather_enabled, matrix_only, matrix_scroll_category, scroll_speed, matrix_wiring, scroll_pause_before, cycle_delay, num_leds, led_pin, sleep_schedule = parse_request_data(request)
                 _plc2 = optional_physical_led_count_from_request(request)
+                ssid2, password2 = parse_alt_wifi_from_request(request)
                 if ssid and password:
-                    save_success = save_wifi_config(ssid, password, display_type, led_matrix_brightness, led_matrix_pin, min_brightness, max_brightness, batch_size, weather_enabled, matrix_only, matrix_scroll_category, scroll_speed, matrix_wiring, scroll_pause_before, cycle_delay, num_leds=num_leds, led_pin=led_pin, physical_led_count=_plc2, sleep_schedule=sleep_schedule)
+                    save_success = save_wifi_config(ssid, password, display_type, led_matrix_brightness, led_matrix_pin, min_brightness, max_brightness, batch_size, weather_enabled, matrix_only, matrix_scroll_category, scroll_speed, matrix_wiring, scroll_pause_before, cycle_delay, num_leds=num_leds, led_pin=led_pin, physical_led_count=_plc2, sleep_schedule=sleep_schedule, ssid2=ssid2, password2=password2)
                     if save_success:
                         test_success, ip_address = test_wifi_connection(ssid, password)
                     else:
@@ -1706,7 +1826,7 @@ def run_server(force_ap=False):
                         machine.reset()
                 else:
                     # Display-only update (no WiFi): save settings, then reboot
-                    ok = update_display_config_only(display_type, led_matrix_brightness, led_matrix_pin, min_brightness, max_brightness, batch_size, matrix_only, matrix_scroll_category, scroll_speed, matrix_wiring, scroll_pause_before, cycle_delay, num_leds=num_leds, led_pin=led_pin, physical_led_count=_plc2, sleep_schedule=sleep_schedule)
+                    ok = update_display_config_only(display_type, led_matrix_brightness, led_matrix_pin, min_brightness, max_brightness, batch_size, matrix_only, matrix_scroll_category, scroll_speed, matrix_wiring, scroll_pause_before, cycle_delay, num_leds=num_leds, led_pin=led_pin, physical_led_count=_plc2, sleep_schedule=sleep_schedule, ssid2=ssid2, password2=password2)
                     msg = "Settings saved. Rebooting..." if ok else "Failed to save settings."
                     page = get_html_display_saved_page(ok, msg)
                     send_html_page(conn, page)

@@ -7,6 +7,11 @@ import json
 import urequests
 import utime as time
 
+try:
+    import netreq
+except ImportError:
+    netreq = None
+
 HOURS = 24
 BYTES_PER_AIRPORT = 6
 FC_TO_BITS = {"VFR": 0, "MVFR": 1, "IFR": 2, "LIFR": 3}
@@ -56,6 +61,8 @@ def _dist2(lat1, lon1, lat2, lon2):
 
 
 def _http_get_text(url, timeout=12):
+    if netreq is not None:
+        return netreq.get_text(url, timeout) or ""
     resp = urequests.get(url, timeout=timeout)
     try:
         return resp.text or ""
