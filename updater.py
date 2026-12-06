@@ -165,9 +165,11 @@ def check_for_new_version(current_version):
         cur = _parse_version(current_version)
         rem = _parse_version(remote_ver)
         if rem > cur:
+            print("OTA: update available (device", current_version, "remote", str(remote_ver) + ")")
             return True, info
+        # Still return info so UI can show remote version (not "check failed").
         print("OTA: up to date (device", current_version, "remote", str(remote_ver) + ")")
-        return False, None
+        return False, info
     except Exception as e:
         print("OTA check failed:", e)
         gc.collect()

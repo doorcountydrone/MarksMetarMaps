@@ -91,7 +91,7 @@ CYCLE_DELAY = 10  # Seconds between full airport list cycles; loaded from config
 # ===== FIRMWARE VERSION (for OTA update check) =====
 # Device reports this string; GitHub Pages version.json "version" must be higher to offer OTA.
 # After you flash new code, this should match what you published (or stay lower until user updates).
-FIRMWARE_VERSION = "1.1.68"
+FIRMWARE_VERSION = "1.1.69"
 # Reported in /status and HTML/app so Pico vs ESP32-S3 is clear.
 BOARD_ID = "pico"
 
@@ -133,6 +133,8 @@ no_data_warning_active = False  # Track if we're currently showing the warning
 no_data_warning_since = None  # time.time() when warning started (reboot countdown)
 update_available = False  # Set True when OTA check finds newer version
 update_info = None  # Parsed version.json when update_available
+update_check_ok = False  # True when version.json was fetched (even if already current)
+remote_version = ""  # Last remote version string from a successful check
 _ota_button_prev = 1  # 1 = released (pull-up)
 _ota_service_hook = None  # set to service_ota_http_and_button so display loops can poll OTA
 _ota_btn_down_ms = 0  # ticks when press started; 0 = not held
@@ -3220,18 +3222,24 @@ try:
     def _get_update_page_html():
         # Embed version in HTML (no fetch('/status')) — second request often fails on
         # the single-connection :8080 listener while the page is still open.
-        _latest = ""
+        _latest = remote_version
         if update_available and isinstance(update_info, dict):
-            _latest = str(update_info.get("version") or "")
+            _latest = str(update_info.get("version") or _latest or "")
         if update_available and _latest:
             _ver_line = (
                 "Controller firmware: %s (%s) — New version available: %s"
                 % (FIRMWARE_VERSION, BOARD_ID, _latest)
             )
-        else:
-            _ver_line = "Controller firmware: %s (%s) — Up to date" % (
+        elif update_check_ok:
+            _ver_line = "Controller firmware: %s (%s) — Up to date (remote %s)" % (
                 FIRMWARE_VERSION,
                 BOARD_ID,
+                _latest or FIRMWARE_VERSION,
+            )
+        else:
+            _ver_line = (
+                "Controller firmware: %s (%s) — Update check failed (internet/GitHub?)"
+                % (FIRMWARE_VERSION, BOARD_ID)
             )
         return (
             "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
@@ -3393,9 +3401,10 @@ try:
             "version": FIRMWARE_VERSION,
             "board": BOARD_ID,
             "update_available": bool(update_available),
+            "update_check_ok": bool(update_check_ok),
             "latest_version": (
-                str(update_info.get("version") or "")
-                if update_available and isinstance(update_info, dict)
+                str(update_info.get("version") or remote_version or "")
+                if (update_available and isinstance(update_info, dict)) or remote_version
                 else ""
             ),
         }
@@ -4147,9 +4156,9 @@ try:
                 if first.startswith("GET ") and "/status" in first:
                     try:
                         touch_config_pause()
-                        _latest = ""
+                        _latest = remote_version
                         if update_available and isinstance(update_info, dict):
-                            _latest = str(update_info.get("version") or "")
+                            _latest = str(update_info.get("version") or _latest or "")
                         _st = {
                             "ok": True,
                             "name": "MarksMetarMap",
@@ -4158,6 +4167,7 @@ try:
                             "firmware_version": FIRMWARE_VERSION,
                             "board": BOARD_ID,
                             "update_available": bool(update_available),
+                            "update_check_ok": bool(update_check_ok),
                             "latest_version": _latest,
                             "num_leds": int(STRIP_ACTIVE_LEDS),
                             "config_pause": config_pause_remaining(),
@@ -4830,6 +4840,9 @@ try:
         import updater
         gc.collect()
         has_update, version_info = updater.check_for_new_version(FIRMWARE_VERSION)
+        if version_info:
+            update_check_ok = True
+            remote_version = str(version_info.get("version") or "")
         if has_update and version_info:
             update_available = True
             update_info = version_info
@@ -4872,8 +4885,10 @@ try:
                     led.write()
                 except Exception as ex:
                     print("OTA strip banner error:", ex)
+        elif update_check_ok:
+            print("OTA: device current; remote", remote_version or "?")
         else:
-            print("OTA: device current (or version.json unreachable)")
+            print("OTA: version check failed (unreachable or bad JSON)")
     except SyntaxError as e:
         print("OTA check error: invalid syntax in updater.py — re-copy pico/updater.py to the Pico.")
         print(e)
