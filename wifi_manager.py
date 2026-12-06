@@ -19,6 +19,8 @@ except ImportError:
 
 # Configuration
 AP_SSID = 'MetarMap-Setup'
+# Matches main.py BOARD_ID for /status while in setup AP mode.
+BOARD_ID = "pico"
 AP_PASSWORD = 'metar123'
 CONFIG_FILE = 'wifi_config.json'
 # Same file name as main.py uses for airport codes
@@ -1384,6 +1386,15 @@ def get_html_update_page():
         "<title>MetarMap Update</title><style>" + _PAGE_CSS + "</style></head><body>"
         "<h1>MetarMap firmware update</h1>" + _page_nav() +
         '<div class="card">'
+        "<p id=\"fwver\">Firmware: …</p>"
+        "<script>(function(){fetch('/status').then(function(r){return r.json()}).then(function(s){"
+        "var b=s.board||'';var v=s.version||s.firmware_version||'';"
+        "var t='Controller firmware: '+(v||'(unknown in setup AP)');"
+        "if(b)t+=' ('+b+')';"
+        "if(s.update_available)t+=' — New version available: '+(s.latest_version||'');"
+        "else if(v)t+=' — Up to date';"
+        "var el=document.getElementById('fwver');if(el)el.textContent=t;"
+        "}).catch(function(){});})();</script>"
         "<p><b>Not automatic:</b> Updates are only detected at boot; nothing installs until you start it.</p>"
         "<p>When MetarMap is on home Wi-Fi, open <code>http://&lt;pico-ip&gt;:8080</code> or use the app. "
         "The device must have internet to download.</p>"
@@ -1851,6 +1862,10 @@ def run_server(force_ap=False):
                     "name": "MarksMetarMap",
                     "mode": "setup",
                     "version": "",
+                    "firmware_version": "",
+                    "board": BOARD_ID,
+                    "update_available": False,
+                    "latest_version": "",
                     "num_leds": _nl,
                 }).encode("utf-8")
                 conn.send("HTTP/1.1 200 OK\r\n")
