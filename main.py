@@ -3403,9 +3403,9 @@ try:
             "update_available": bool(update_available),
             "update_check_ok": bool(update_check_ok),
             "latest_version": (
-                str(update_info.get("version") or remote_version or "")
-                if (update_available and isinstance(update_info, dict)) or remote_version
-                else ""
+                str(update_info.get("version") or "")
+                if isinstance(update_info, dict)
+                else str(remote_version or "")
             ),
         }
         return json.dumps(out)
