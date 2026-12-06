@@ -1,15 +1,15 @@
 # Build .mpy bytecode for Pico 2 W (MicroPython 1.29 / mpy v6.3).
 #
-# Edit the .py sources, then:
-#   double-click build_mpy.bat
-#   or:  powershell -File pico\build_mpy.ps1
+# Tools live in Compiler\ (this folder). Sources and .mpy outputs live in pico\.
+#
+# Edit pico\*.py, then:
+#   double-click Compiler\build_mpy.bat
 # Flash (Thonny closed):
-#   double-click build_and_flash.bat
-#   or:  powershell -File pico\build_mpy.ps1 -Flash -Port COM5
+#   double-click Compiler\build_and_flash.bat
 #
 # Adding more modules later:
-#   1) Put the name (without .py) in $Modules below, OR pass -Modules netreq,updater
-#   2) Keep editing the .py on the PC; the board runs the .mpy
+#   1) Put the name (without .py) in $ModulesList below, OR pass -Modules netreq,updater
+#   2) Keep editing the .py in pico\; the board runs the .mpy
 # main.py is special: it compiles to app_main.mpy, and the device main.py is a tiny stub.
 
 param(
@@ -20,7 +20,18 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$pico = $PSScriptRoot
+$tools = $PSScriptRoot
+# Sources: local Android project uses ..\pico\; MarksMetarMaps GitHub repo uses parent (repo root).
+# To force a folder, set $pico to a full path here instead of the auto-detect below.
+$parent = Split-Path $tools -Parent
+$picoBeside = Join-Path $parent "pico"
+if (Test-Path (Join-Path $picoBeside "main.py")) {
+    $pico = $picoBeside
+} elseif (Test-Path (Join-Path $parent "main.py")) {
+    $pico = $parent
+} else {
+    throw "Firmware sources not found. Expected $picoBeside\main.py or $parent\main.py"
+}
 
 # Same-name modules: foo.py -> foo.mpy (add future large modules here).
 $ModulesList = @(
@@ -40,8 +51,8 @@ if ($Modules.Trim()) {
     }
 }
 
-# Prefer local copy in this folder, then user-site installs.
-$mpyCross = Join-Path $pico "mpy-cross.exe"
+# Prefer mpy-cross.exe in Compiler\, then user-site installs.
+$mpyCross = Join-Path $tools "mpy-cross.exe"
 if (-not (Test-Path $mpyCross)) {
     $mpyCross = Join-Path $env:APPDATA "Python\Python313\site-packages\mpy_cross\mpy-cross.exe"
 }
@@ -49,13 +60,14 @@ if (-not (Test-Path $mpyCross)) {
     $mpyCross = Join-Path $env:APPDATA "Python\Python312\site-packages\mpy_cross\mpy-cross.exe"
 }
 if (-not (Test-Path $mpyCross)) {
-    Write-Host "mpy-cross not found. Expected pico\mpy-cross.exe or install with:"
+    Write-Host "mpy-cross not found. Expected Compiler\mpy-cross.exe or install with:"
     Write-Host '  py -m pip install --user "mpy-cross==1.29.0.post2"'
     exit 1
 }
 
 $ver = & $mpyCross --version 2>&1
 Write-Host "Using: $ver"
+Write-Host "Sources: $pico"
 
 $built = @()
 

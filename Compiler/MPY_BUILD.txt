@@ -1,0 +1,43 @@
+Building .mpy for the Pico 2 W
+==============================
+
+Tools are in Compiler\ (this folder).
+
+Firmware sources:
+  - Local AndroidStudio project: ..\pico\
+  - MarksMetarMaps GitHub repo: parent folder (repo root)
+  build_mpy.ps1 auto-detects which layout is present.
+  To force a path, edit $pico near the top of build_mpy.ps1.
+
+Compile only:
+  double-click Compiler\build_mpy.bat
+
+Compile and flash (close Thonny first):
+  double-click Compiler\build_and_flash.bat
+
+What gets built by default
+--------------------------
+  main.py          -> app_main.mpy   (written next to the sources)
+  wifi_manager.py  -> wifi_manager.mpy
+
+(Device main.py is a tiny stub that imports app_main.)
+
+Adding more modules later
+-------------------------
+1) Open Compiler\build_mpy.ps1 and add the module name (no .py) to $ModulesList, e.g.:
+     "netreq"
+     "updater"
+     "fc_history"
+     "fc_forecast"
+
+   OR pass them on the command line:
+     powershell -File Compiler\build_mpy.ps1 -Modules netreq,updater
+
+2) Keep editing the .py sources.
+3) Run build_mpy.bat / build_and_flash.bat as usual.
+   Flash uploads the .mpy and removes the matching .py from the Pico.
+
+Do not double-click mpy-cross.exe — use the .bat files.
+mpy-cross.exe lives in Compiler\ (MicroPython 1.29 / mpy v6.3).
+
+You do not uncompile .mpy back to .py. The .py files are the source.
